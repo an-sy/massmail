@@ -41,10 +41,10 @@ def applescript_body(s):
     return " & return & ".join(parts)
 
 
-def send_mail_mac(to, subject, body, attachment_path, display_only):
+def send_mail_mac(to, subject, body, attachments, display_only):
     """
     Sendet Mail auf Mac über AppleScript.
-    Nutzt die stabilste Syntax für Attachments und Empfänger.
+    attachments = Liste von Pfaden (kann leer sein)
     """
     import tempfile as tf
 
@@ -54,13 +54,13 @@ def send_mail_mac(to, subject, body, attachment_path, display_only):
     subject_s = applescript_str(subject)
     body_s    = applescript_body(body)
 
-    # Attachment-Logik
+    # Mehrere Anhänge
     attach_script = ""
-    if attachment_path and os.path.exists(attachment_path):
-        attach_script = f'''
-        set theFile to POSIX file "{applescript_str(attachment_path)}"
-        make new attachment at m with properties {{file:theFile}}
-        '''
+    for path in attachments:
+        if path and os.path.exists(path):
+            attach_script += f'''
+        set theFile to POSIX file "{applescript_str(path)}"
+        make new attachment at m with properties {{file:theFile}}'''
 
     script = f'''
     tell application "Microsoft Outlook"
@@ -93,13 +93,14 @@ def send_mail_mac(to, subject, body, attachment_path, display_only):
             os.unlink(script_file.name)
 
 
-def send_mail_win(outlook_app, to, subject, body, attachment_path, display_only):
+def send_mail_win(outlook_app, to, subject, body, attachments, display_only):
     mail = outlook_app.CreateItem(0)
     mail.To = to
     mail.Subject = subject
     mail.Body = body
-    if attachment_path and os.path.exists(attachment_path):
-        mail.Attachments.Add(attachment_path)
+    for path in attachments:
+        if path and os.path.exists(path):
+            mail.Attachments.Add(path)
     if display_only:
         mail.Display()
     else:
@@ -114,7 +115,7 @@ class MassenMailApp(tk.Tk):
         self.resizable(True, True)
         self.configure(bg=BG)
         self.recipients    = []
-        self.attach_var    = tk.StringVar()
+        self.attachments   = []   # Liste von Anhang-Pfaden
         self.subject_var   = tk.StringVar()
         self.display_only  = tk.BooleanVar(value=True)
         self._build_ui()
@@ -184,18 +185,18 @@ class MassenMailApp(tk.Tk):
         self._div(f)
 
         # ── 02 Anhang ──
-        self._sec(f, "02", "Anhang (optional)")
-        ar = tk.Frame(f, bg=BG)
-        ar.pack(fill="x", pady=(0, 4))
-        tk.Entry(ar, textvariable=self.attach_var,
-                 bg=SURFACE2, fg=TEXT, insertbackground=TEXT,
-                 font=("Helvetica", 12), relief="flat",
-                 highlightthickness=1, highlightbackground=BORDER,
-                 highlightcolor=ACCENT).pack(side="left", fill="x",
-                                             expand=True, ipady=8, ipadx=8)
-        self._btn(ar, "  Auswählen", self._pick_attach).pack(side="left", padx=(10, 0))
-        tk.Label(f, text="Leer lassen = kein Anhang",
-                 font=("Helvetica", 11), bg=BG, fg=MUTED).pack(anchor="w")
+        self._sec(f, "02", "Anhänge (optional, mehrere möglich)")
+        att_btn_row = tk.Frame(f, bg=BG)
+        att_btn_row.pack(fill="x", pady=(0, 8))
+        self._btn(att_btn_row, "📎  Anhang hinzufügen", self._pick_attach, accent=True).pack(side="left")
+        self._btn(att_btn_row, "🗑  Alle entfernen", self._clear_attachments).pack(side="left", padx=(10, 0))
+
+        self.attach_frame = tk.Frame(f, bg=BG)
+        self.attach_frame.pack(fill="x", pady=(0, 4))
+
+        self.attach_lbl = tk.Label(f, text="Keine Anhänge",
+                                    font=("Helvetica", 11), bg=BG, fg=MUTED)
+        self.attach_lbl.pack(anchor="w")
         self._div(f)
 
         # ── 03 E-Mail ──
@@ -309,9 +310,38 @@ class MassenMailApp(tk.Tk):
             fg=ACCENT if self.recipients else MUTED)
 
     def _pick_attach(self):
-        p = filedialog.askopenfilename(title="Anhang auswählen")
-        if p:
-            self.attach_var.set(p)
+        paths = filedialog.askopenfilenames(title="Anhänge auswählen")
+        for p in paths:
+            if p and p not in self.attachments:
+                self.attachments.append(p)
+        self._refresh_attachments()
+
+    def _clear_attachments(self):
+        self.attachments = []
+        self._refresh_attachments()
+
+    def _remove_attachment(self, path):
+        if path in self.attachments:
+            self.attachments.remove(path)
+        self._refresh_attachments()
+
+    def _refresh_attachments(self):
+        for w in self.attach_frame.winfo_children():
+            w.destroy()
+        for path in self.attachments:
+            row = tk.Frame(self.attach_frame, bg=SURFACE2)
+            row.pack(fill="x", pady=2)
+            tk.Label(row, text=f"📎  {os.path.basename(path)}",
+                     font=("Helvetica", 11), bg=SURFACE2, fg=ACCENT,
+                     padx=10, pady=5).pack(side="left")
+            tk.Button(row, text="✕", command=lambda p=path: self._remove_attachment(p),
+                      bg=SURFACE2, fg=MUTED, activebackground=SURFACE2,
+                      activeforeground=ERROR, font=("Helvetica", 11),
+                      relief="flat", cursor="hand2", bd=0).pack(side="right", padx=8)
+        count = len(self.attachments)
+        self.attach_lbl.config(
+            text=f"{count} Anhang/Anhänge" if count else "Keine Anhänge",
+            fg=ACCENT if count else MUTED)
 
     # ── Senden ────────────────────────────────────────────────────────────────
     def _start(self):
@@ -330,7 +360,7 @@ class MassenMailApp(tk.Tk):
         total    = len(self.recipients)
         subject  = self.subject_var.get().strip()
         body_tpl = self.body.get("1.0", "end").strip()
-        attach   = self.attach_var.get().strip() or None
+        attach   = self.attachments
         display  = self.display_only.get()
         ok_cnt, fail = 0, 0
 

@@ -3,12 +3,11 @@ name: Build Windows EXE
 on:
   push:
     branches: [ main ]
-  workflow_dispatch:  # Manuell auslösbar
+  workflow_dispatch:
 
 jobs:
   build-windows:
     runs-on: windows-latest
-
     steps:
       - name: Code herunterladen
         uses: actions/checkout@v4
@@ -19,14 +18,13 @@ jobs:
           python-version: '3.11'
 
       - name: Pakete installieren
-        run: |
-          pip install pyinstaller pywin32
+        run: pip install pyinstaller pywin32
 
       - name: EXE bauen
         run: |
           pyinstaller --windowed --onefile --name "MassenMail" --hidden-import tkinter --hidden-import tkinter.ttk --hidden-import csv --hidden-import win32com.client --noconfirm --clean massmail.py
 
-      - name: EXE herunterladen (Artifact)
+      - name: EXE hochladen
         uses: actions/upload-artifact@v4
         with:
           name: MassenMail-Windows
